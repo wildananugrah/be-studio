@@ -147,6 +147,8 @@ class ConditionTest {
         "${request.body.parties[role='ADVISING_BANK'].country} == 'SG'; true",
         "${request.body.parties[ role == 'ADVISING_BANK' ].country} == 'SG'; true",
         "${request.body.parties[share=20].role} == 'BENEFICIARY'; true",
+        "${request.body.parties[role='ADVISING_BANK' && country='SG'].share} == 30; true",
+        "${request.body.parties[role='ADVISING_BANK' && country='ID']} != null; false",
         "${request.body.parties[share=20.0].role} == 'BENEFICIARY'; true",
         "${request.body.parties[main=true].role} == 'ADVISING_BANK'; true",
         "${request.body.parties[bank.code='it''s'].role} == 'ADVISING_BANK'; true",
@@ -169,6 +171,11 @@ class ConditionTest {
     }
 
     @Test
+    void aFilterMayUseDoubleQuotes() {
+        assertThat(evalBody(PARTIES, "${request.body.parties[role=\"ADVISING_BANK\"].country} == 'SG'")).isTrue();
+    }
+
+    @Test
     void nestedArraysAndFilters() {
         String body = """
                 {"groups":[{"id":1,"parties":[{"role":"A","ok":"N"}]},{"id":2,"parties":[{"role":"A","ok":"Y"}]}]}""";
@@ -178,9 +185,9 @@ class ConditionTest {
     }
 
     @Test
-    void arrayPathsAreReferencedWithWildcards() {
+    void arrayPathsAreReferenced() {
         assertThat(Condition.compile("${steps.a.body.parties[role='X'].country} == 'ID'").references())
-                .extracting(Object::toString).containsExactly("$.steps.a.body.parties[*].country");
+                .extracting(Object::toString).containsExactly("$.steps.a.body.parties[role='X'].country");
     }
 
     @Test

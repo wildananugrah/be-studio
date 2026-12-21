@@ -265,6 +265,29 @@ class ConfigCompilerTest {
     }
 
     @Test
+    void filtersPickArrayItemsInRules() {
+        var flow = rows.flow("A", "POST", "/x");
+        rows.step(flow, "s", 1);
+        rows.responseRule(flow, "$.parties", "$.request.body.parties");
+        rows.responseRule(flow, "$.parties[role='A' && country='SG'].swift", "$.steps.s.body.code");
+        rows.responseRule(flow, "$.swift", "$.request.body.parties[role='A'].swift");
+        rows.rule(flow.id(), null, "FLOW_RESPONSE", "HEADER", "X-Swift", "$.request.body.parties[role='A'].swift", null);
+        rows.rule(flow.id(), null, "FLOW_RESPONSE", "REMOVE", "$.parties[role='B']", null, null);
+        assertThat(compiler.compile(rows.build()).flows().getFirst().responseRules()).hasSize(5);
+    }
+
+    @Test
+    void filterMistakesAreReported() {
+        var flow = rows.flow("A", "POST", "/x");
+        rows.responseRule(flow, "$.parties[role='A'].x", "$.request.body.items[*].x");
+        rows.responseRule(flow, "$.parties[role=A].x", "$.request.body.x");
+        rows.rule(flow.id(), null, "FLOW_RESPONSE", "COPY", null, "$.request.body.parties[role='A'].x", null);
+        rows.rule(flow.id(), null, "FLOW_RESPONSE", "HEADER", "X-A", "$.request.body.items[*].x", null);
+        assertInvalid("a target with a filter takes one value", "Invalid filter '[role=A]'",
+                "a COPY rule cannot use a filter", "a wildcard source cannot be written to a HEADER target");
+    }
+
+    @Test
     void removeRulesNameABodyFieldOrAHeader() {
         var flow = rows.flow("A", "POST", "/x");
         var step = rows.step(flow, "s", 1);

@@ -1,7 +1,7 @@
 // Gateway Studio: edits gw_flow, gw_flow_step, gw_mapping_rule, gw_target_system(_header) and gw_lookup_entry
 // through /studio/api (StudioController). Everything is edited in memory; "Save & reload" writes it in one go.
 import { html, render, Component } from './vendor/htm-preact.js';
-import { toks, flowOverview } from './flow-fields.js';
+import { toks, pathParts, sampleItem, flowOverview } from './flow-fields.js';
 
 const C = { in: 'oklch(0.56 0.13 255)', call: 'oklch(0.62 0.17 42)', step: 'oklch(0.53 0.15 300)', out: 'oklch(0.55 0.12 160)', err: 'oklch(0.57 0.19 25)', flow: 'oklch(0.45 0.02 260)', java: 'oklch(0.7 0.13 85)', sql: 'oklch(0.52 0.12 200)', file: 'oklch(0.55 0.14 135)', tf: 'oklch(0.5 0.13 330)', cond: 'oklch(0.5 0.14 285)' };
 const MC = { GET: 'oklch(0.52 0.11 160)', POST: 'oklch(0.6 0.17 42)', PUT: 'oklch(0.52 0.13 255)', PATCH: 'oklch(0.5 0.15 300)', DELETE: 'oklch(0.55 0.19 25)' };
@@ -328,10 +328,11 @@ function tlsOut(t) {
 
 // ---------- JSON paths and sample data (toks: flow-fields.js) ----------
 function place(root, path, value) {
-  const t = toks(path); if (!t.length || !['request', 'steps'].includes(t[0])) return;
+  const parts = pathParts(path); const t = parts.map(x => x.k); if (!t.length || !['request', 'steps'].includes(t[0])) return;
   let o = root;
   for (let i = 0; i < t.length; i++) {
-    const k = t[i] === '*' ? 0 : t[i]; const last = i === t.length - 1;
+    // a filter gets a sample item of its own, with the values it asks for, so the preview finds it
+    const k = parts[i].where ? sampleItem(o, parts[i].where) : t[i] === '*' ? 0 : t[i]; const last = i === t.length - 1;
     if (last) { if (o[k] === undefined) o[k] = value; return; }
     const nextArr = t[i + 1] === '*' || typeof t[i + 1] === 'number';
     // an empty placeholder (a step body starts as {}) takes the shape the path needs, e.g. a list response
@@ -397,7 +398,7 @@ function synthSample(f, lookups) {
   all.forEach(r => { if (r.source) { const t = toks(r.source).filter(x => typeof x === 'string' && x !== '*'); place(ctx, r.source, guess(t[t.length - 1] || 'value', r, lookups)); } });
   // what body templates read is part of the request too
   f.steps.forEach(s => templateSlots(s.bodyTemplate).forEach(x => { const p = x.split(':')[0].trim(); if (/^(request|steps)\./.test(p)) { const tk = toks('$.' + p); place(ctx, '$.' + p, guess(String(tk[tk.length - 1]), null, lookups)); } }));
-  f.steps.forEach(s => [s.condition, s.success].forEach(e => (String(e || '').match(/\$\{([^}]+)\}/g) || []).forEach(x => { const p = '$.' + noFilters(x.slice(2, -1)); const t = toks(p); place(ctx, p, guess(String(t[t.length - 1]), null, lookups)); })));
+  f.steps.forEach(s => [s.condition, s.success].forEach(e => (String(e || '').match(/\$\{([^}]+)\}/g) || []).forEach(x => { const p = '$.' + x.slice(2, -1); const t = toks(p); place(ctx, p, guess(String(t[t.length - 1]), null, lookups)); })));
   files();
   // error_handler RESPOND:<response>: that response maps from $.error
   if (/^RESPOND:/.test(f.errorHandler || '')) {
@@ -635,8 +636,6 @@ const condExpr = b => {
   });
   return parts.join(b && b.join === '||' ? ' || ' : ' && ');
 };
-/** An expression path with its [field='x'] filters as [*], so it can be placed in a sample. */
-const noFilters = p => p.replace(/\[\s*[A-Za-z0-9_.-]+\s*==?\s*(?:'(?:[^']|'')*'|[^'\]]+)\s*\]/g, '[*]');
 /** Every leaf path of a sample context under request and the given steps, for the field suggestions; fields of array items as [*]. */
 const leafPaths = (ctx, stepNames) => {
   const out = []; const walk = (v, p, d) => { if (d > 6) return; if (v !== null && typeof v === 'object' && !Array.isArray(v)) { Object.keys(v).forEach(k => walk(v[k], p + '.' + k, d + 1)); } else { out.push(p); if (Array.isArray(v) && v.length) walk(v[0], p + '[*]', d + 1); } };
@@ -3260,7 +3259,7 @@ class App extends Component {
                   <select value=${r.type} onChange=${e => { const v = e.currentTarget.value; updRule(r.id, x => { x.type = v; if (v === 'STATUS') { x.target = 'status'; return; } if (v === 'FILE') { x.target = 'file'; return; } if (v === 'REMOVE') { if (!x.target || x.target === 'status' || x.target === 'file') x.target = '$.field'; x.source = ''; x.constant = ''; x.def = ''; x.conv = ''; x.lookup = ''; x.fh = ''; x.em = ''; x.emWhere = []; x.emOut = ''; x.required = false; return; } if (v === 'COPY') { x.target = copyTarget(x.source) || '$.field'; x.constant = ''; x.def = ''; x.conv = ''; x.lookup = ''; x.fh = ''; x.em = ''; x.emWhere = []; x.emOut = ''; return; } if (v !== 'BODY' && x.target.startsWith('$.')) x.target = x.target.slice(2); if (v === 'BODY' && !x.target.startsWith('$')) x.target = '$.' + x.target; }); }} style=${`height:28px;border:1px solid #E4E1D8;border-radius:5px;background:#FAF9F6;font:600 10.5px ${MONO};padding:0 4px`}>
                     ${withType(types, r.type).map(o => html`<option value=${o}>${o}</option>`)}
                   </select>
-                  <input class="inp" value=${r.type === 'STATUS' ? 'HTTP status (100-599)' : r.type === 'FILE' ? 'the file of the step (source $.steps.<step>)' : r.type === 'COPY' ? (copyTarget(r.source) || 'drop a body field: copied to the same place') : r.target} readOnly=${r.type === 'STATUS' || r.type === 'FILE' || r.type === 'COPY'} title=${r.type === 'FILE' ? 'Sends the file a step with body_codec fileCodec downloaded, with its Content-Type; BODY rules and the response handler do not apply' : r.type === 'STATUS' ? 'Sets the HTTP status of this response, e.g. from $.steps.<step>.status; wins over the fixed status' : r.type === 'REMOVE' ? 'Removed after every other rule: $.field (or $.items[*].field) in the body, or a header name (no $). On a step request a header REMOVE also drops the target system default header.' : r.type === 'COPY' ? 'Pass-through: copies the field unchanged to the same place in this body. Written before the other rules; a rule that reads the field (or a parent of it) remaps it, and then it is not copied' : ''} onInput=${set('target')} style=${`flex:1;min-width:120px;height:28px;border:1px solid #E4E1D8;border-radius:5px;padding:0 8px;font:12px ${MONO};background:${r.type === 'STATUS' || r.type === 'FILE' || r.type === 'COPY' ? '#FAF9F6' : '#fff'};color:${r.type === 'STATUS' || r.type === 'FILE' || r.type === 'COPY' ? '#6A6D75' : 'inherit'}`}/>
+                  <input class="inp" value=${r.type === 'STATUS' ? 'HTTP status (100-599)' : r.type === 'FILE' ? 'the file of the step (source $.steps.<step>)' : r.type === 'COPY' ? (copyTarget(r.source) || 'drop a body field: copied to the same place') : r.target} readOnly=${r.type === 'STATUS' || r.type === 'FILE' || r.type === 'COPY'} title=${r.type === 'FILE' ? 'Sends the file a step with body_codec fileCodec downloaded, with its Content-Type; BODY rules and the response handler do not apply' : r.type === 'STATUS' ? 'Sets the HTTP status of this response, e.g. from $.steps.<step>.status; wins over the fixed status' : r.type === 'REMOVE' ? 'Removed after every other rule: $.field (or $.items[*].field, $.items[type=\'X\'].field) in the body, or a header name (no $). On a step request a header REMOVE also drops the target system default header.' : r.type === 'COPY' ? 'Pass-through: copies the field unchanged to the same place in this body. Written before the other rules; a rule that reads the field (or a parent of it) remaps it, and then it is not copied' : r.type === 'BODY' ? 'Where the value goes: $.a.b, $.items[*].x, or only the items with these values: $.parties[role=\'X\' && country=\'SG\'].swift (an earlier rule must write the list)' : ''} onInput=${set('target')} style=${`flex:1;min-width:120px;height:28px;border:1px solid #E4E1D8;border-radius:5px;padding:0 8px;font:12px ${MONO};background:${r.type === 'STATUS' || r.type === 'FILE' || r.type === 'COPY' ? '#FAF9F6' : '#fff'};color:${r.type === 'STATUS' || r.type === 'FILE' || r.type === 'COPY' ? '#6A6D75' : 'inherit'}`}/>
                   <span style="color:#ADA99E">←</span>
                   ${r.em ? html`
                     <div style=${`flex:1.25;min-width:0;height:28px;display:flex;align-items:center;gap:6px;padding:0 4px 0 9px;border-radius:5px;background:oklch(0.96 0.025 25);font:11.5px ${MONO};color:oklch(0.42 0.13 25)`}>
