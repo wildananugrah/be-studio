@@ -560,6 +560,22 @@ ${request.headers['x-channel']} != 'ATM'
 
 Values arrive as text, numbers, booleans, or `null` when missing. **Numeric comparisons need JSON numbers.** `"1500000.00"` (in quotes) is text, and `> 100` on it fails at runtime. Compare text with text, or ask the provider for numbers.
 
+**Arrays.** `[*]` reads every item of an array, `[field='value']` only the items whose field equals the value:
+
+```
+${request.body.parties[*].role} == 'ADVISING_BANK'                  one of the parties is an advising bank
+${request.body.parties[*].role} != 'ADVISING_BANK'                  none of them is
+${request.body.parties[role='ADVISING_BANK'].country} == 'ID'       the advising bank is in ID
+${request.body.items[*].amount} > 1000                              at least one amount is above 1000
+```
+
+- `==`, `<`, `<=`, `>`, `>=` and `matches` are true when **at least one** item satisfies them; `!=` is the opposite of `==`: true when **no** item equals.
+- Each `[*]` is checked on its own: `${request.body.parties[*].role} == 'ADVISING_BANK' && ${request.body.parties[*].country} == 'ID'` is also true when two different parties match. Use a filter to check the same item.
+- A filter value is text in quotes (`''` for a quote), a number, `true` or `false`; the field may be nested (`[bank.code='X']`). The value cannot contain `}`.
+- A missing or empty array, or a filter that keeps nothing, counts as `null`: `== 'X'`, `<`, `>` and `matches` are false, `== null` and `!= 'X'` are true.
+- An array path must be compared directly with one value. Arithmetic on it, `? :`, or an array path on both sides is rejected on load.
+- Filters work only in expressions, not in mapping rules or body templates.
+
 - `condition_expr` can read steps from **earlier** groups.
 - `success_expr` can also read **its own step**. It is checked after a 2xx response is stored, so `${steps.<self>.body...}` works.
 
@@ -1087,7 +1103,7 @@ SELECT id, 'check', 1, 'CONDITION',
 FROM gw_flow WHERE code = 'TRANSFER_CHECKED';
 ```
 
-In Studio: drag **Condition** from the palette; the inspector has **Cases** and **Otherwise**. Each case's WHEN is built from rows (field, with suggestions from the request and earlier steps; operator `== != > >= < <=`, *is empty*, *is not empty*, *matches* a regex; value) joined by **ALL (&&)** or **ANY (\|\|)**, and shows the expression it writes; **edit as expression** switches to writing it by hand (parentheses, arithmetic). THEN chooses where to go; ↑ ↓ reorder, **+ Case** adds one. The pipeline draws one purple arrow per case.
+In Studio: drag **Condition** from the palette; the inspector has **Cases** and **Otherwise**. Each case's WHEN is built from rows (field, with suggestions from the request and earlier steps; operator `== != > >= < <=`, *is empty*, *is not empty*, *matches* a regex; value) joined by **ALL (&&)** or **ANY (\|\|)**, and shows the expression it writes; **edit as expression** switches to writing it by hand (parentheses, arithmetic). A field may read a list: `request.body.parties[*].role` or `request.body.parties[role='ADVISING_BANK'].country` ([§3.6](#36-expressions-condition_expr-success_expr)). THEN chooses where to go; ↑ ↓ reorder, **+ Case** adds one. The pipeline draws one purple arrow per case.
 
 ### 4.12 Timeouts
 

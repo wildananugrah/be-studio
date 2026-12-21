@@ -1070,6 +1070,30 @@ class FlowExecutorTest {
     }
 
     @Test
+    void aConditionRoutesOnAValueInsideAnArray() {
+        var flow = rows.flow("F", "POST", "/f");
+        condition(flow, "check", 1, """
+                [{"when": "${request.body.parties[role='ADVISING_BANK'].country} == 'ID'", "then": "local", "label": "local-advising"},
+                 {"when": "${request.body.parties[*].role} == 'ADVISING_BANK'", "then": "swiftcode", "label": "is-advising"}]""",
+                s -> s.withNext("END", null));
+        rows.step(flow, "local", 2, s -> s.withNext("END", null));
+        rows.step(flow, "swiftcode", 3);
+        rows.responseRule(flow, "$.matched", "$.steps.check.body.matched");
+        downstream.on("/local", r -> new DownstreamResponse(200, Map.of(), "{}"));
+        downstream.on("/swiftcode", r -> new DownstreamResponse(200, Map.of(), "{}"));
+
+        var abroad = run("POST", "/f", """
+                {"parties":[{"role":"APPLICANT","country":"ID"},{"role":"ADVISING_BANK","country":"SG"}]}""");
+        assertThat(outcomes(abroad)).containsExactly("check=SUCCESS", "local=SKIPPED", "swiftcode=SUCCESS");
+        var local = run("POST", "/f", """
+                {"parties":[{"role":"APPLICANT","country":"SG"},{"role":"ADVISING_BANK","country":"ID"}]}""");
+        assertThat(outcomes(local)).containsExactly("check=SUCCESS", "local=SUCCESS", "swiftcode=SKIPPED");
+        assertThat(run("POST", "/f", "{\"parties\":[{\"role\":\"APPLICANT\",\"country\":\"ID\"}]}").response().body().toString())
+                .isEqualTo("{\"matched\":\"otherwise\"}");
+        assertThat(run("POST", "/f", "{}").response().body().toString()).isEqualTo("{\"matched\":\"otherwise\"}");
+    }
+
+    @Test
     void conditionMistakesAreReportedOnReload() {
         var flow = rows.flow("F", "POST", "/f");
         rows.step(flow, "a", 1);
