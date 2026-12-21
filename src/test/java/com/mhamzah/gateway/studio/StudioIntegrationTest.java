@@ -173,6 +173,30 @@ class StudioIntegrationTest {
     }
 
     @Test
+    void previewShowsWhatAFilteredTargetChanges() throws Exception {
+        ObjectNode config = config();
+        ((ObjectNode) flow(config, "ACCOUNT_INQUIRY")).putNull("responseSchema").set("response", JsonValues.MAPPER.readTree("""
+                [{"type": "BODY", "target": "$.parties", "source": "$.steps.inquiry.body.parties"},
+                 {"type": "BODY", "target": "$.parties[role='BANK' && country='SG'].swift", "constant": "NEW"},
+                 {"type": "BODY", "target": "$.parties[role='NONE'].swift", "constant": "NEW"}]"""));
+        ObjectNode body = JsonValues.MAPPER.createObjectNode();
+        body.set("config", config);
+        body.put("flow", "ACCOUNT_INQUIRY");
+        body.set("sample", JsonValues.MAPPER.readTree("""
+                {"request": {}, "steps": {"inquiry": {"body": {"parties": [
+                  {"role": "BANK", "country": "ID"}, {"role": "BANK", "country": "SG"}]}}}}"""));
+
+        JsonNode preview = call("POST", "/studio/api/preview", "studio-token", body).json();
+
+        assertThat(preview.get("errors")).isEmpty();
+        assertThat(preview.at("/output/body/parties/0").has("swift")).isFalse();
+        assertThat(preview.at("/output/body/parties/1/swift").asString()).isEqualTo("NEW");
+        assertThat(preview.at("/rules/1/value").asString()).isEqualTo("NEW");
+        assertThat(preview.at("/rules/2/written").asBoolean()).isFalse();
+        assertThat(preview.at("/rules/2/error").asString()).contains("no item matches");
+    }
+
+    @Test
     void rejectsInvalidAndStaleSavesWithoutWriting() throws Exception {
         ObjectNode config = config();
         String version = config.get("version").asString();
