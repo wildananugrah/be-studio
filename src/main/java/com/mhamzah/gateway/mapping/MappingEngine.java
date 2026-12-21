@@ -49,13 +49,22 @@ public class MappingEngine {
             } else if (rule.targetType() == TargetType.FILE) {
                 // names the step whose downloaded file is the response; the engine takes the file from the context
                 fileStep = rule.source().secondField();
-            } else if (rule.source() != null && rule.source().wildcardCount() > 0) {
+            } else if (rule.source() != null && rule.source().wildcardCount() > 0 && !firstMatch(rule)) {
                 applyWildcard(rule, ctx, body);
+                ownBody = false;
             } else {
                 JsonNode value = rule.errorMap() != null ? errorMap(rule, ctx)
-                        : rule.constant() != null ? rule.constant() : rule.source() != null ? ctx.read(rule.source()) : null;
+                        : rule.constant() != null ? rule.constant() : rule.source() != null ? readOne(rule.source(), ctx) : null;
                 value = process(rule, value, ctx);
-                if (value != null) {
+                if (value != null && rule.targetType() == TargetType.BODY && rule.targetPath().hasFilter()) {
+                    if (!ownBody) {
+                        // as for REMOVE: the list may still be the request's or a step's own
+                        body[0] = body[0].deepCopy();
+                        ownBody = true;
+                    }
+                    writeMatching(rule, value, body);
+                } else if (value != null) {
+                    ownBody = false;
                     write(rule, value, body, headers, query, pathVars, status);
                 }
             }
@@ -73,6 +82,37 @@ public class MappingEngine {
         rules.stream().filter(r -> r.targetType() != TargetType.COPY && r.targetType() != TargetType.REMOVE).forEach(out::add);
         rules.stream().filter(r -> r.targetType() == TargetType.REMOVE).forEach(out::add);
         return out;
+    }
+
+    /** A source that picks items by filters gives the first match, unless the target is a list ({@code [*]}). */
+    private static boolean firstMatch(CompiledRule rule) {
+        return rule.source().filtersOnly() && (rule.targetPath() == null || rule.targetPath().hasFilter()
+                || rule.targetPath().wildcardCount() == 0);
+    }
+
+    private static JsonNode readOne(JsonPath source, ExecutionContext ctx) {
+        if (source.wildcardCount() == 0) {
+            return ctx.read(source);
+        }
+        List<JsonPath.Match> matches = ctx.readAll(source);
+        return matches.isEmpty() ? null : matches.getFirst().value();
+    }
+
+    /** Writes to every item of the body built so far that the target's filter keeps; no match writes nothing. */
+    private static void writeMatching(CompiledRule rule, JsonNode value, JsonNode[] body) {
+        List<JsonPath> places = rule.targetPath().resolve(body[0]);
+        if (places.isEmpty()) {
+            if (rule.required()) {
+                throw GatewayError.of(ErrorType.MAPPING_ERROR)
+                        .message("Cannot write " + rule.describe())
+                        .details(List.of(rule.describe() + ": no item matches " + rule.targetPath()))
+                        .build();
+            }
+            log.debug("{} not written: no item matches", rule.describe());
+        }
+        for (JsonPath place : places) {
+            writeBody(rule, place, value.deepCopy(), body);
+        }
     }
 
     private void applyWildcard(CompiledRule rule, ExecutionContext ctx, JsonNode[] body) {

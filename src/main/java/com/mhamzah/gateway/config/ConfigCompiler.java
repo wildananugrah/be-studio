@@ -1302,10 +1302,18 @@ public class ConfigCompiler {
                 errors.add(where + ": must set exactly one of source_path / constant_value (or a field_handler)");
             }
             int sourceWildcards = source == null ? 0 : source.wildcardCount();
-            if (targetType != null && targetType != TargetType.BODY && targetType != TargetType.COPY && sourceWildcards > 0) {
+            boolean oneValue = sourceWildcards == 0 || source.filtersOnly(); // filters alone give the first match
+            if (targetType != null && targetType != TargetType.BODY && targetType != TargetType.COPY
+                    && (targetType == TargetType.FILE ? sourceWildcards > 0 : !oneValue)) {
                 errors.add(where + ": a wildcard source cannot be written to a " + targetType + " target");
             }
-            if (target != null) {
+            if (targetType == TargetType.COPY && source != null && source.hasFilter()) {
+                errors.add(where + ": a COPY rule cannot use a filter; use a BODY rule");
+            } else if (target != null && target.hasFilter()) {
+                if (!oneValue) {
+                    errors.add(where + ": a target with a filter takes one value: source_path cannot use [*]");
+                }
+            } else if (target != null) {
                 int targetWildcards = target.wildcardCount();
                 if (targetWildcards > 0 && targetWildcards != sourceWildcards) {
                     errors.add(where + ": target has " + targetWildcards + " [*] but source has " + sourceWildcards

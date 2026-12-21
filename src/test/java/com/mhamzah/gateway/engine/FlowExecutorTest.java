@@ -1094,6 +1094,28 @@ class FlowExecutorTest {
     }
 
     @Test
+    void aFilterChangesOneItemInTheSentRequestAndInTheResponse() {
+        var flow = rows.flow("F", "POST", "/f");
+        var send = rows.step(flow, "send", 1);
+        rows.stepRule(send, "$.parties", "$.request.body.parties");
+        rows.stepRule(send, "$.parties[role='ADVISING_BANK' && country='SG'].swift", "$.request.body.newSwift");
+        rows.responseRule(flow, "$.parties", "$.steps.send.body.parties");
+        rows.rule(flow.id(), null, "FLOW_RESPONSE", "BODY", "$.parties[role='ADVISING_BANK' && country='SG'].status", null, "UPDATED");
+        rows.responseRule(flow, "$.original", "$.request.body.parties");
+        downstream.on("/send", r -> new DownstreamResponse(200, Map.of("content-type", "application/json"), r.body()));
+
+        var result = run("POST", "/f", """
+                {"newSwift":"NEW","parties":[{"role":"ADVISING_BANK","country":"ID","swift":"A"},
+                 {"role":"ADVISING_BANK","country":"SG","swift":"B"}]}""");
+
+        String first = "{\"role\":\"ADVISING_BANK\",\"country\":\"ID\",\"swift\":\"A\"}";
+        String second = "{\"role\":\"ADVISING_BANK\",\"country\":\"SG\",\"swift\":";
+        assertThat(downstream.last("/send").body()).isEqualTo("{\"parties\":[" + first + "," + second + "\"NEW\"}]}");
+        assertThat(result.response().body().toString()).isEqualTo("{\"parties\":[" + first + "," + second
+                + "\"NEW\",\"status\":\"UPDATED\"}],\"original\":[" + first + "," + second + "\"B\"}]}");
+    }
+
+    @Test
     void conditionMistakesAreReportedOnReload() {
         var flow = rows.flow("F", "POST", "/f");
         rows.step(flow, "a", 1);
