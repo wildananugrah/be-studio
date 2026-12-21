@@ -397,7 +397,7 @@ function synthSample(f, lookups) {
   all.forEach(r => { if (r.source) { const t = toks(r.source).filter(x => typeof x === 'string' && x !== '*'); place(ctx, r.source, guess(t[t.length - 1] || 'value', r, lookups)); } });
   // what body templates read is part of the request too
   f.steps.forEach(s => templateSlots(s.bodyTemplate).forEach(x => { const p = x.split(':')[0].trim(); if (/^(request|steps)\./.test(p)) { const tk = toks('$.' + p); place(ctx, '$.' + p, guess(String(tk[tk.length - 1]), null, lookups)); } }));
-  f.steps.forEach(s => [s.condition, s.success].forEach(e => (String(e || '').match(/\$\{([^}]+)\}/g) || []).forEach(x => { const p = '$.' + x.slice(2, -1); const t = toks(p); place(ctx, p, guess(String(t[t.length - 1]), null, lookups)); })));
+  f.steps.forEach(s => [s.condition, s.success].forEach(e => (String(e || '').match(/\$\{([^}]+)\}/g) || []).forEach(x => { const p = '$.' + noFilters(x.slice(2, -1)); const t = toks(p); place(ctx, p, guess(String(t[t.length - 1]), null, lookups)); })));
   files();
   // error_handler RESPOND:<response>: that response maps from $.error
   if (/^RESPOND:/.test(f.errorHandler || '')) {
@@ -635,9 +635,11 @@ const condExpr = b => {
   });
   return parts.join(b && b.join === '||' ? ' || ' : ' && ');
 };
-/** Every leaf path of a sample context under request and the given steps, for the field suggestions. */
+/** An expression path with its [field='x'] filters as [*], so it can be placed in a sample. */
+const noFilters = p => p.replace(/\[\s*[A-Za-z0-9_.-]+\s*==?\s*(?:'(?:[^']|'')*'|[^'\]]+)\s*\]/g, '[*]');
+/** Every leaf path of a sample context under request and the given steps, for the field suggestions; fields of array items as [*]. */
 const leafPaths = (ctx, stepNames) => {
-  const out = []; const walk = (v, p, d) => { if (d > 6) return; if (v !== null && typeof v === 'object' && !Array.isArray(v)) { Object.keys(v).forEach(k => walk(v[k], p + '.' + k, d + 1)); } else out.push(p); };
+  const out = []; const walk = (v, p, d) => { if (d > 6) return; if (v !== null && typeof v === 'object' && !Array.isArray(v)) { Object.keys(v).forEach(k => walk(v[k], p + '.' + k, d + 1)); } else { out.push(p); if (Array.isArray(v) && v.length) walk(v[0], p + '[*]', d + 1); } };
   walk((ctx && ctx.request) || {}, 'request', 0); stepNames.forEach(n => walk(((ctx && ctx.steps) || {})[n], 'steps.' + n, 0));
   return out;
 };
@@ -2738,7 +2740,7 @@ class App extends Component {
             </select>
           </div>`)}
         <button class="ro-hide" onClick=${() => C2(cs => { cs.push({ id: uid('c'), when: '', then: '', label: '', builder: { join: '&&', rows: [{ field: '', op: '==', value: '' }] } }); })} style="align-self:flex-start;border:1px dashed #C9C6BC;background:none;border-radius:5px;padding:4px 9px;cursor:pointer;font-size:11.5px;color:#6A6D75">+ Case</button>
-        <span style="font-size:11px;color:#9A9CA2;line-height:1.45">${noRoute ? 'Every case needs a WHEN expression and where to go. ' : ''}${'Build each case from rows joined by ALL (&&) or ANY (||), or edit it as an expression: ${request.body.x}, ${request.headers.x}, ${steps.a.body.y} with == != > >= < <=, && || ! and parentheses, null.'} To answer a validation error, add a response (Client response → + Response, e.g. 400) and choose Respond · it.</span>
+        <span style="font-size:11px;color:#9A9CA2;line-height:1.45">${noRoute ? 'Every case needs a WHEN expression and where to go. ' : ''}${'Build each case from rows joined by ALL (&&) or ANY (||), or edit it as an expression: ${request.body.x}, ${request.headers.x}, ${steps.a.body.y} with == != > >= < <=, && || ! and parentheses, null. In a list: ${request.body.items[*].type} == \'A\' (any item; != means no item), ${request.body.items[type=\'A\'].status} (only the items of type A).'} To answer a validation error, add a response (Client response → + Response, e.g. 400) and choose Respond · it.</span>
       </div>`;
   }
 

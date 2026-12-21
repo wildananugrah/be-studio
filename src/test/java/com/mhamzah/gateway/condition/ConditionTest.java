@@ -10,6 +10,7 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -109,5 +110,96 @@ class ConditionTest {
     void rejectsSyntaxErrorsAndBadPaths() {
         assertThatThrownBy(() -> Condition.compile("${request.body.x} ==")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> Condition.compile("${request..x} == 1")).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    // ---------- arrays: [*] and [field='value'] ----------
+
+    private boolean evalBody(String body, String expr) {
+        ObjectNode request = (ObjectNode) mapper.readTree("{\"body\":" + body + "}");
+        return Condition.compile(expr).evaluate(new ExecutionContext("F", "c", Map.of(), request));
+    }
+
+    private static final String PARTIES = """
+            {"parties":[
+              {"role":"APPLICANT","country":"ID","share":10,"bank":{"code":"A"}},
+              {"role":"BENEFICIARY","country":"SG","share":20},
+              {"role":"ADVISING_BANK","country":"SG","share":30,"main":true,"bank":{"code":"it's"}}]}""";
+
+    @ParameterizedTest
+    @CsvSource(delimiter = ';', quoteCharacter = '"', value = {
+        // any item
+        "${request.body.parties[*].role} == 'ADVISING_BANK'; true",
+        "'ADVISING_BANK' == ${request.body.parties[*].role}; true",
+        "${request.body.parties[*].role} == 'ISSUING_BANK'; false",
+        "${request.body.parties[*].share} > 25; true",
+        "${request.body.parties[*].share} > 30; false",
+        "${request.body.parties[*].role} matches '.*_BANK'; true",
+        "${request.body.parties[*].bank.code} matches 'Z'; false",
+        // != is the opposite of ==: no item equals
+        "${request.body.parties[*].role} != 'ADVISING_BANK'; false",
+        "${request.body.parties[*].role} != 'ISSUING_BANK'; true",
+        // joined with and / or / not and plain fields
+        "${request.body.parties[*].role} == 'X' || ${request.body.parties[*].country} == 'ID'; true",
+        "!(${request.body.parties[*].role} == 'X') && ${request.body.nope} == null; true",
+        "${request.body.parties[*].role} == 'ADVISING_BANK' && ${request.body.parties[*].country} == 'ID'; true",
+        // a filter keeps the other fields on the same item
+        "${request.body.parties[role='ADVISING_BANK'].country} == 'ID'; false",
+        "${request.body.parties[role='ADVISING_BANK'].country} == 'SG'; true",
+        "${request.body.parties[ role == 'ADVISING_BANK' ].country} == 'SG'; true",
+        "${request.body.parties[share=20].role} == 'BENEFICIARY'; true",
+        "${request.body.parties[share=20.0].role} == 'BENEFICIARY'; true",
+        "${request.body.parties[main=true].role} == 'ADVISING_BANK'; true",
+        "${request.body.parties[bank.code='it''s'].role} == 'ADVISING_BANK'; true",
+        "${request.body.parties[role='ADVISING_BANK']} != null; true",
+        "${request.body.parties[role='ISSUING_BANK']} == null; true",
+        "${request.body.parties[role='ISSUING_BANK'].country} == 'ID'; false",
+    })
+    void readsArrays(String expr, boolean expected) {
+        assertThat(evalBody(PARTIES, expr)).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "{\"parties\":[]}", "{\"parties\":null}", "{\"parties\":\"x\"}"})
+    void noItemsCountAsNull(String body) {
+        assertThat(evalBody(body, "${request.body.parties[*].role} == 'ADVISING_BANK'")).isFalse();
+        assertThat(evalBody(body, "${request.body.parties[*].role} != 'ADVISING_BANK'")).isTrue();
+        assertThat(evalBody(body, "${request.body.parties[*].role} == null")).isTrue();
+        assertThat(evalBody(body, "${request.body.parties[*].share} < 5")).isFalse();
+        assertThat(evalBody(body, "${request.body.parties[*].role} matches '.*'")).isFalse();
+    }
+
+    @Test
+    void nestedArraysAndFilters() {
+        String body = """
+                {"groups":[{"id":1,"parties":[{"role":"A","ok":"N"}]},{"id":2,"parties":[{"role":"A","ok":"Y"}]}]}""";
+        assertThat(evalBody(body, "${request.body.groups[*].parties[role='A'].ok} == 'Y'")).isTrue();
+        assertThat(evalBody(body, "${request.body.groups[id=1].parties[role='A'].ok} == 'Y'")).isFalse();
+        assertThat(evalBody(body, "${request.body.groups[id=2].parties[*].ok} == 'Y'")).isTrue();
+    }
+
+    @Test
+    void arrayPathsAreReferencedWithWildcards() {
+        assertThat(Condition.compile("${steps.a.body.parties[role='X'].country} == 'ID'").references())
+                .extracting(Object::toString).containsExactly("$.steps.a.body.parties[*].country");
+    }
+
+    @Test
+    void anIncomparableItemIsMappingError() {
+        assertThatThrownBy(() -> evalBody(PARTIES, "${request.body.parties[*].role} > 5"))
+                .isInstanceOfSatisfying(GatewayError.class, e -> assertThat(e.type()).isEqualTo(ErrorType.MAPPING_ERROR));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "${request.body.items[*].amount} + 1 > 5",
+        "${request.body.items[*].vip}",
+        "!${request.body.items[*].vip}",
+        "${request.body.items[*].vip} == true ? true : false",
+        "${request.body.a[*].x} == ${request.body.b[*].x}",
+        "${request.body.items[role=ADVISING].x} == 1",
+        "${request.body.items[role!='A'].x} == 1",
+    })
+    void rejectsUnsupportedArrayUseAtCompile(String expr) {
+        assertThatThrownBy(() -> Condition.compile(expr)).isInstanceOf(IllegalArgumentException.class);
     }
 }
