@@ -414,19 +414,6 @@ For each rule, in `seq` order:
 - **Target has no `[*]`**: the values are collected into one array. `items[*].price` → `$.prices` gives `[10,20]`.
 - An empty source array produces an empty target array. A missing source array writes nothing (or raises an error if the rule is `required`).
 
-**One specific item (filter).** `[field='value']` picks the items whose field equals the value; join several fields with `&&`, all must match:
-
-| seq | source_path | target_path | |
-|---|---|---|---|
-| 1 | `$.request.body.parties` | `$.parties` | copy the list first |
-| 2 | `$.steps.swiftcode.body.code` | `$.parties[role='ADVISING_BANK' && country='SG'].swift` | set `swift` in the matching party only |
-| 3 | `$.request.body.parties[role='APPLICANT'].name` | `$.applicantName` | read one party's field |
-
-- **Target filter**: looks at the body **built so far**, so an earlier rule (or a `COPY`) must have written the list. Every matching item is updated; a missing field is added. No match writes nothing (an error if the rule is `required`), and no item is created. The rule takes one value: its source cannot use `[*]`.
-- **Source filter**: gives the **first** match (also for `HEADER`, `QUERY`, `PATH` and `STATUS`); no match counts as missing, so `default_value` and `required` apply. With `[*]` in the target it gives a list of the matches: `$.request.body.parties[role='ADVISING_BANK'].name` → `$.banks[*].name`.
-- The value is text in single or double quotes (`[filename="sample.pdf"]`; double the quote to write one inside), a number, `true` or `false`, compared exactly; the field may be nested (`[bank.code='X']`). It cannot be another field.
-- `REMOVE` takes filters too (`$.parties[role='X'].swift`, or `$.parties[role='X']` for the whole item); `COPY` rules and body templates do not.
-
 **Copy a whole object.** `target_path = $` with an object source merges every field into the target. Rules with a higher `seq` can then override single fields.
 
 **A list as the whole body (root array).** When the downstream answers with a JSON array, or the client response must be one (a response schema with `"type": "array"`), write to `$` itself:
@@ -584,10 +571,10 @@ ${request.body.items[*].amount} > 1000                              at least one
 
 - `==`, `<`, `<=`, `>`, `>=` and `matches` are true when **at least one** item satisfies them; `!=` is the opposite of `==`: true when **no** item equals.
 - Each `[*]` is checked on its own: `${request.body.parties[*].role} == 'ADVISING_BANK' && ${request.body.parties[*].country} == 'ID'` is also true when two different parties match. Use a filter to check the same item.
-- A filter value is text in single or double quotes (double the quote to write one inside), a number, `true` or `false`; the field may be nested (`[bank.code='X']`). The value cannot contain `}`.
+- A filter value is text in quotes (`''` for a quote), a number, `true` or `false`; the field may be nested (`[bank.code='X']`). The value cannot contain `}`.
 - A missing or empty array, or a filter that keeps nothing, counts as `null`: `== 'X'`, `<`, `>` and `matches` are false, `== null` and `!= 'X'` are true.
 - An array path must be compared directly with one value. Arithmetic on it, `? :`, or an array path on both sides is rejected on load.
-- Join several fields with `&&` to check them on the same item: `${request.body.parties[role='ADVISING_BANK' && country='ID']} != null`. Mapping rules take the same filters ([§3.3.4](#334-rule-evaluation-order)).
+- Filters work only in expressions, not in mapping rules or body templates.
 
 - `condition_expr` can read steps from **earlier** groups.
 - `success_expr` can also read **its own step**. It is checked after a 2xx response is stored, so `${steps.<self>.body...}` works.
@@ -821,7 +808,7 @@ The Studio preview marks an overridden copy `not copied: mapping rule … maps t
 
 A `REMOVE` rule deletes something from what the other rules built. It is the counterpart of `COPY`: copy a whole object or list, then drop what the client (or the backend) must not get.
 
-- `target_path` is a **body field** (`$.meta.totalPages`, `$.data[*].bniReferenceNo` for every item of a list, or `$.data[status='NEW'].bniReferenceNo` for some) or a **header name** (`X-Internal`, matched without case). No source, constant, converter or default.
+- `target_path` is a **body field** (`$.meta.totalPages`, or `$.data[*].bniReferenceNo` for every item of a list) or a **header name** (`X-Internal`, matched without case). No source, constant, converter or default.
 - It runs **after every other rule, whatever its `seq`**, so it removes the field whichever rule wrote it: a `COPY`, a `BODY` rule, or a whole-body copy (`$`).
 - Removing something that is not there does nothing.
 - On a **step request**, a header `REMOVE` also drops the target system's default header (`gw_target_system_header`), so that backend never gets it. On a **file response** it can drop `Content-Disposition` or `Content-Type`. `X-Correlation-Id` is always sent; a codec's `Content-Type` / `Accept` are added again.

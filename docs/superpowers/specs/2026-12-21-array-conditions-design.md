@@ -21,13 +21,6 @@
 2. Document `matches` on the array's JSON text: works without code, but fragile (nested fields, key order).
 3. A separate "array contains" operator: does not support the expression as written, more Studio UI.
 
-**Mapping rules (added after)**
-- The filter is a segment of `JsonPath`, so rules, REMOVE and expressions share it; several fields are joined with `&&`.
-- Target filter: updates every matching item of the body built so far, on a copy (the request and step results stay as they
-  are). No match writes nothing; an error when the rule is `required`. It never creates an item.
-- Source filter: the first match, or the list of matches when the target has `[*]`.
-- Studio previews a rule with a target filter together with the rules before it.
-
-**Non-goals:** filters in COPY rules and body templates; operators other than `=`; comparing with another field.
+**Non-goals:** filters in mapping rules and body templates; several conditions in one filter; operators other than `=` in a filter.
 
 Expressions without array paths are evaluated exactly as before.

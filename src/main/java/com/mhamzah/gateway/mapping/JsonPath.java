@@ -1,9 +1,7 @@
 package com.mhamzah.gateway.mapping;
 
-import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
@@ -12,23 +10,14 @@ import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Small path syntax used for both reading and writing JSON (spec Section 6.2):
- * {@code $}, {@code .name}, {@code ['any name']}, {@code [n]}, {@code [*]}, and filters that pick array items by their
- * fields: {@code [role='X']}, {@code [role='X' && bank.country='SG']} (text in single or double quotes, number, true or false). A filter reads as
- * {@code [*]} limited to the items it keeps.
+ * {@code $}, {@code .name}, {@code ['any name']}, {@code [n]}, {@code [*]}.
  * Reading a missing path yields {@code null}; writing creates intermediate nodes.
  */
 public final class JsonPath {
 
     private static final Pattern SIMPLE_NAME = Pattern.compile("[A-Za-z0-9_\\-]+");
 
-    private static final String NAME = "[A-Za-z0-9_\\-]+";
-    private static final String TEST = "\\s*(" + NAME + "(?:\\." + NAME + ")*)\\s*==?\\s*"
-            + "('(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|-?\\d+(?:\\.\\d+)?|true|false)\\s*";
-    private static final Pattern FILTER_TEST = Pattern.compile(TEST);
-    private static final Pattern FILTER = Pattern.compile("\\[" + TEST + "(?:(?:&&|\\band\\b)" + TEST + ")*]");
-    private static final Pattern BAD_FILTER = Pattern.compile("\\s*" + NAME + "(?:\\." + NAME + ")*\\s*[=<>!].*");
-
-    sealed interface Segment permits Field, Index, Wildcard, Filter {}
+    sealed interface Segment permits Field, Index, Wildcard {}
 
     record Field(String name) implements Segment {}
 
@@ -36,47 +25,7 @@ public final class JsonPath {
 
     record Wildcard() implements Segment {}
 
-    /** The array items whose fields equal every value. */
-    record Filter(List<Test> tests) implements Segment {
-
-        boolean keeps(JsonNode item) {
-            return tests.stream().allMatch(t -> t.holds(item));
-        }
-    }
-
-    /** One {@code field = value} of a filter; {@code value} is a String, BigDecimal (no trailing zeros) or Boolean. */
-    record Test(List<String> field, Object value) {
-
-        boolean holds(JsonNode item) {
-            JsonNode actual = item;
-            for (String name : field) {
-                actual = actual != null && actual.isObject() ? actual.get(name) : null;
-            }
-            if (actual == null) {
-                return false;
-            }
-            return switch (value) {
-                case BigDecimal n -> actual.isNumber() && actual.decimalValue().compareTo(n) == 0;
-                case Boolean b -> actual.isBoolean() && actual.booleanValue() == b;
-                default -> actual.isString() && actual.stringValue().equals(value);
-            };
-        }
-
-        @Override
-        public String toString() {
-            String v = switch (value) {
-                case BigDecimal n -> n.toPlainString();
-                case Boolean b -> b.toString();
-                default -> "'" + value.toString().replace("'", "''") + "'";
-            };
-            return String.join(".", field) + "=" + v;
-        }
-    }
-
-    /**
-     * One match of a wildcard read: the value (null if missing) and the position chosen for each {@code [*]}: the array
-     * index, or for a filter the position among the items it keeps.
-     */
+    /** One match of a wildcard read: the value (null if missing) and the array index chosen for each {@code [*]}. */
     public record Match(int[] indices, JsonNode value) {}
 
     private final String text;
@@ -107,12 +56,6 @@ public final class JsonPath {
                 segments.add(new Field(name));
                 i = end;
             } else if (c == '[') {
-                Matcher filter = FILTER.matcher(path).region(i, path.length());
-                if (filter.lookingAt()) {
-                    segments.add(filter(filter.group()));
-                    i = filter.end();
-                    continue;
-                }
                 int close = path.indexOf(']', i);
                 if (close < 0) {
                     throw new IllegalArgumentException("Unclosed '[' in path: " + path);
@@ -124,9 +67,6 @@ public final class JsonPath {
                     segments.add(new Field(inner.substring(1, inner.length() - 1)));
                 } else if (inner.matches("\\d+")) {
                     segments.add(new Index(Integer.parseInt(inner)));
-                } else if (BAD_FILTER.matcher(inner).matches()) {
-                    throw new IllegalArgumentException("Invalid filter '[" + inner + "]' in path: " + path
-                            + "; use [field='text'], [field=12] or [field=true], joined with &&");
                 } else {
                     throw new IllegalArgumentException("Invalid bracket segment '[" + inner + "]' in path: " + path);
                 }
@@ -138,50 +78,12 @@ public final class JsonPath {
         return new JsonPath(path, segments);
     }
 
-    private static Filter filter(String text) {
-        List<Test> tests = new ArrayList<>();
-        Matcher m = FILTER_TEST.matcher(text);
-        int at = 1;
-        while (m.find(at)) {
-            String v = m.group(2);
-            String quote = v.substring(0, 1);
-            Object value = quote.equals("'") || quote.equals("\"")
-                    ? v.substring(1, v.length() - 1).replace(quote + quote, quote)
-                    : v.equals("true") || v.equals("false") ? (Object) Boolean.valueOf(v)
-                    : new BigDecimal(v).stripTrailingZeros();
-            tests.add(new Test(List.of(m.group(1).split("\\.")), value));
-            at = m.end();
-            if (text.startsWith("&&", at)) {
-                at += 2;
-            } else if (text.startsWith("and", at)) {
-                at += 3;
-            } else {
-                break;
-            }
-        }
-        return new Filter(List.copyOf(tests));
-    }
-
     public boolean isRoot() {
         return segments.isEmpty();
     }
 
-    /** Number of positions that may stand for several items: {@code [*]} and filters. */
     public int wildcardCount() {
-        return (int) segments.stream().filter(JsonPath::many).count();
-    }
-
-    public boolean hasFilter() {
-        return segments.stream().anyMatch(s -> s instanceof Filter);
-    }
-
-    /** True when the path picks items by filters only, so it can stand for one item: the first that matches. */
-    public boolean filtersOnly() {
-        return hasFilter() && segments.stream().noneMatch(s -> s instanceof Wildcard);
-    }
-
-    private static boolean many(Segment s) {
-        return s instanceof Wildcard || s instanceof Filter;
+        return (int) segments.stream().filter(s -> s instanceof Wildcard).count();
     }
 
     /** First field name, e.g. {@code request} for {@code $.request.body.x}; null for the root path. */
@@ -194,7 +96,7 @@ public final class JsonPath {
         return segments.size() > 1 && segments.get(1) instanceof Field f ? f.name() : null;
     }
 
-    /** One entry per segment: the field name, or null for an array position ({@code [n]}, {@code [*]} or a filter). */
+    /** One entry per segment: the field name, or null for an array position ({@code [n]} or {@code [*]}). */
     public List<String> fieldNames() {
         List<String> names = new ArrayList<>();
         for (Segment s : segments) {
@@ -203,12 +105,12 @@ public final class JsonPath {
         return names;
     }
 
-    /** The path up to (not including) the first {@code [*]} or filter; e.g. {@code $.a.items} for {@code $.a.items[*].x}. */
+    /** The path up to (not including) the first {@code [*]}; e.g. {@code $.a.items} for {@code $.a.items[*].x}. */
     public JsonPath prefixBeforeWildcard() {
         List<Segment> out = new ArrayList<>();
         StringBuilder sb = new StringBuilder("$");
         for (Segment s : segments) {
-            if (many(s)) {
+            if (s instanceof Wildcard) {
                 break;
             }
             out.add(s);
@@ -217,13 +119,13 @@ public final class JsonPath {
         return new JsonPath(sb.toString(), out);
     }
 
-    /** Replaces each {@code [*]} (or filter) in order with the given index. */
+    /** Replaces each {@code [*]} in order with the given index. */
     public JsonPath withIndices(int[] indices) {
         List<Segment> out = new ArrayList<>(segments.size());
         StringBuilder sb = new StringBuilder("$");
         int w = 0;
         for (Segment s : segments) {
-            Segment resolved = many(s) && w < indices.length ? new Index(indices[w++]) : s;
+            Segment resolved = s instanceof Wildcard && w < indices.length ? new Index(indices[w++]) : s;
             out.add(resolved);
             appendText(sb, resolved);
         }
@@ -255,17 +157,13 @@ public final class JsonPath {
     private void collect(JsonNode current, int from, int[] indices, List<Match> out) {
         for (int i = from; i < segments.size(); i++) {
             Segment s = segments.get(i);
-            if (many(s)) {
+            if (s instanceof Wildcard) {
                 if (current == null || !current.isArray()) {
                     return;
                 }
-                int position = 0;
                 for (int e = 0; e < current.size(); e++) {
-                    if (s instanceof Filter f && !f.keeps(current.get(e))) {
-                        continue;
-                    }
                     int[] next = java.util.Arrays.copyOf(indices, indices.length + 1);
-                    next[indices.length] = position++;
+                    next[indices.length] = e;
                     collect(current.get(e), i + 1, next, out);
                 }
                 return;
@@ -275,36 +173,6 @@ public final class JsonPath {
         out.add(new Match(indices, current));
     }
 
-    /**
-     * The places in {@code root} this path stands for, with each {@code [*]} and filter replaced by the index of an
-     * existing item; what follows the last of them may still be missing. Empty when no item matches.
-     */
-    public List<JsonPath> resolve(JsonNode root) {
-        List<JsonPath> out = new ArrayList<>();
-        resolve(root, 0, new int[0], out);
-        return out;
-    }
-
-    private void resolve(JsonNode current, int from, int[] indices, List<JsonPath> out) {
-        for (int i = from; i < segments.size(); i++) {
-            Segment s = segments.get(i);
-            if (many(s)) {
-                if (current != null && current.isArray()) {
-                    for (int e = 0; e < current.size(); e++) {
-                        if (!(s instanceof Filter f) || f.keeps(current.get(e))) {
-                            int[] next = java.util.Arrays.copyOf(indices, indices.length + 1);
-                            next[indices.length] = e;
-                            resolve(current.get(e), i + 1, next, out);
-                        }
-                    }
-                }
-                return;
-            }
-            current = step(current, s);
-        }
-        out.add(withIndices(indices));
-    }
-
     private static JsonNode step(JsonNode current, Segment s) {
         if (current == null) {
             return null;
@@ -312,7 +180,7 @@ public final class JsonPath {
         JsonNode next = switch (s) {
             case Field f -> current.isObject() ? current.get(f.name()) : null;
             case Index ix -> current.isArray() ? current.get(ix.index()) : null;
-            case Wildcard _, Filter _ -> throw new IllegalStateException("wildcard");
+            case Wildcard w -> throw new IllegalStateException("wildcard");
         };
         return next == null || next.isMissingNode() ? null : next;
     }
@@ -359,7 +227,7 @@ public final class JsonPath {
                 pad(arr, ix.index(), null);
                 arr.set(ix.index(), value);
             }
-            case Wildcard _, Filter _ -> throw new IllegalStateException("wildcard");
+            case Wildcard w -> throw new IllegalStateException("wildcard");
         }
         return root;
     }
@@ -394,7 +262,7 @@ public final class JsonPath {
                 }
                 return existing;
             }
-            case Wildcard _, Filter _ -> throw new IllegalStateException("wildcard");
+            case Wildcard w -> throw new IllegalStateException("wildcard");
         }
     }
 
@@ -427,8 +295,6 @@ public final class JsonPath {
             }
             case Index ix -> sb.append('[').append(ix.index()).append(']');
             case Wildcard w -> sb.append("[*]");
-            case Filter f -> sb.append('[')
-                    .append(String.join(" && ", f.tests().stream().map(Test::toString).toList())).append(']');
         }
     }
 
@@ -437,7 +303,7 @@ public final class JsonPath {
         return segments.size();
     }
 
-    /** True when {@code prefix} is this path or a parent of it, segment by segment ({@code [*]} only matches {@code [*]}, a filter the same filter). */
+    /** True when {@code prefix} is this path or a parent of it, segment by segment ({@code [*]} only matches {@code [*]}). */
     public boolean startsWith(JsonPath prefix) {
         return prefix.segments.size() <= segments.size()
                 && segments.subList(0, prefix.segments.size()).equals(prefix.segments);
@@ -451,7 +317,7 @@ public final class JsonPath {
         return new JsonPath(sb.toString(), out);
     }
 
-    /** Removes what this path points to from {@code root} (every element for a {@code [*]}, the matching ones for a filter); missing parts are ignored. */
+    /** Removes what this path points to from {@code root} (every element for a {@code [*]}); missing parts are ignored. */
     public void remove(JsonNode root) {
         if (!segments.isEmpty()) {
             remove(root, 0);
@@ -471,19 +337,6 @@ public final class JsonPath {
                         arr.removeAll();
                     } else {
                         arr.forEach(e -> remove(e, i + 1));
-                    }
-                }
-            }
-            case Filter f -> {
-                if (current instanceof ArrayNode arr) {
-                    for (int e = arr.size() - 1; e >= 0; e--) {
-                        if (f.keeps(arr.get(e))) {
-                            if (last) {
-                                arr.remove(e);
-                            } else {
-                                remove(arr.get(e), i + 1);
-                            }
-                        }
                     }
                 }
             }

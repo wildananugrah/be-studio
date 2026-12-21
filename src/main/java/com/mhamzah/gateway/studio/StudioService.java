@@ -22,7 +22,6 @@ import com.mhamzah.gateway.extension.LookupErrorHandler;
 import com.mhamzah.gateway.extension.MessageHandler;
 import com.mhamzah.gateway.mapping.CompiledRule;
 import com.mhamzah.gateway.mapping.JsonValues;
-import com.mhamzah.gateway.mapping.JsonPath;
 import com.mhamzah.gateway.mapping.MappedMessage;
 import com.mhamzah.gateway.mapping.MappingEngine;
 import com.mhamzah.gateway.mapping.TargetType;
@@ -299,8 +298,7 @@ public class StudioService {
         List<RuleResult> results = new ArrayList<>();
         for (CompiledRule rule : rules) {
             try {
-                results.add(updatesItems(rule) ? RuleResult.ofUpdate(rule, mapping.apply(upTo(rule, rules), ctx))
-                        : RuleResult.of(rule, mapping.apply(List.of(rule), ctx)));
+                results.add(RuleResult.of(rule, mapping.apply(List.of(rule), ctx)));
             } catch (GatewayError e) {
                 results.add(new RuleResult(null, false, message(e)));
             } catch (RuntimeException e) {
@@ -325,24 +323,6 @@ public class StudioService {
                 s.onFailure(), s.timeoutMs(), s.responseSchema(), s.requestHandler(), s.responseHandler(),
                 s.bodyCodec(), true, s.rules(), s.sql(), s.bodyTemplate(), s.nextOnSuccess(), s.nextOnFailure(),
                 s.responseExample(), s.cases(), s.responseValidation());
-    }
-
-    /** True for a rule that changes items of the body built so far, which means nothing on its own. */
-    private static boolean updatesItems(CompiledRule rule) {
-        return rule.targetType() == TargetType.BODY && rule.targetPath().hasFilter();
-    }
-
-    /** What the body is made of when {@code rule} runs: the copies, the rules before it and itself. */
-    private static List<CompiledRule> upTo(CompiledRule rule, List<CompiledRule> rules) {
-        int at = rules.indexOf(rule);
-        List<CompiledRule> out = new ArrayList<>();
-        for (int i = 0; i < rules.size(); i++) {
-            TargetType type = rules.get(i).targetType();
-            if (type == TargetType.COPY || i <= at && type == TargetType.BODY) {
-                out.add(rules.get(i));
-            }
-        }
-        return out;
     }
 
     private static ExecutionContext context(String flowCode, FlowRegistry registry, JsonNode sample) {
@@ -394,16 +374,6 @@ public class StudioService {
                 case REMOVE -> null;
                 case FILE -> m.fileStep() == null ? null : JsonNodeFactory.instance.stringNode("file of step " + m.fileStep());
             };
-            return new RuleResult(value, value != null, null);
-        }
-
-        /** A rule whose target has a filter: the value in the first item it matches. */
-        static RuleResult ofUpdate(CompiledRule rule, MappedMessage m) {
-            List<JsonPath> places = rule.targetPath().resolve(m.body());
-            if (places.isEmpty()) {
-                return new RuleResult(null, false, "no item matches; an earlier rule must write the list first");
-            }
-            JsonNode value = places.getFirst().read(m.body());
             return new RuleResult(value, value != null, null);
         }
 

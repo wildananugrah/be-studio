@@ -16,35 +16,8 @@ const more = (why = 'more levels') => field('…', '', null, why);
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 
-const TEST = String.raw`\s*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\s*==?\s*(?:'(?:[^']|'')*'|"(?:[^"]|"")*"|-?\d+(?:\.\d+)?|true|false)\s*`;
-const SEGMENT = String.raw`\.([A-Za-z0-9_-]+)|\['([^']*)'\]|\[(\*|\d+)\]|(\[${TEST}(?:(?:&&|\band\b)${TEST})*\])`;
-
-/** The parts of a JSON path: { k: name, index or '*' }; a filter [role='X' && n=1] is { k: '*', where: [[['role'], 'X'], [['n'], 1]] }. */
-export function pathParts(p) {
-  const out = []; const re = new RegExp(SEGMENT, 'g'); const s = String(p || '').replace(/^\$/, ''); let m;
-  while ((m = re.exec(s))) {
-    if (m[4] === undefined) { out.push({ k: m[1] !== undefined ? m[1] : m[2] !== undefined ? m[2] : m[3] === '*' ? '*' : Number(m[3]) }); continue; }
-    const where = [...m[4].matchAll(/([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)\s*==?\s*('(?:[^']|'')*'|"(?:[^"]|"")*"|-?\d+(?:\.\d+)?|true|false)/g)]
-      .map(t => [t[1].split('.'), t[2][0] === "'" ? t[2].slice(1, -1).replace(/''/g, "'") : t[2][0] === '"' ? t[2].slice(1, -1).replace(/""/g, '"') : JSON.parse(t[2])]);
-    out.push({ k: '*', where });
-  }
-  return out;
-}
-
-/** The tokens of a JSON path: $.a.b[*]['x-y'][0] → ['a', 'b', '*', 'x-y', 0]; a filter counts as '*'. */
-export const toks = p => pathParts(p).map(x => x.k);
-
-/**
- * The index of the sample item a filter picks in {@code list}: one that has its values or can take them (they are then
- * set), else a new item.
- */
-export function sampleItem(list, where) {
-  const get = (o, f) => f.reduce((n, k) => (isObject(n) ? n[k] : undefined), o);
-  let i = list.findIndex(o => isObject(o) && where.every(([f, v]) => get(o, f) === undefined || get(o, f) === v));
-  if (i < 0) { i = list.length; list.push({}); }
-  where.forEach(([f, v]) => { let o = list[i]; f.slice(0, -1).forEach(k => { if (!isObject(o[k])) o[k] = {}; o = o[k]; }); o[f[f.length - 1]] = v; });
-  return i;
-}
+/** The tokens of a JSON path: $.a.b[*]['x-y'][0] → ['a', 'b', '*', 'x-y', 0]. */
+export function toks(p) { const t = []; const s = String(p || '').replace(/^\$/, ''); const re = /\.([A-Za-z0-9_-]+)|\['([^']*)'\]|\[(\*|\d+)\]/g; let m; while ((m = re.exec(s))) t.push(m[1] !== undefined ? m[1] : m[2] !== undefined ? m[2] : (m[3] === '*' ? '*' : Number(m[3]))); return t; }
 
 const parse = text => { try { return JSON.parse(text); } catch (e) { return undefined; } };
 const at = (doc, pointer) => String(pointer || '').split('/').filter(Boolean)

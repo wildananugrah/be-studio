@@ -1,7 +1,7 @@
 // Tests of studio/flow-fields.js (the Schemas tab's data). Run: node --test "src/test/js/*.test.mjs"
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { schemaShape, exampleShape, pathsShape, flowOverview, toks, pathParts, sampleItem } from '../../main/resources/studio/flow-fields.js';
+import { schemaShape, exampleShape, pathsShape, flowOverview } from '../../main/resources/studio/flow-fields.js';
 
 const texts = {
   TRANSFER_REQUEST: '{"type":"object","required":["fromAccount","amount"],"properties":{"fromAccount":{"type":"string","description":"Debit account"},"amount":{"type":"number"}}}',
@@ -225,24 +225,4 @@ test('condition cases count as fields the flow reads', () => {
 test('the reserved additionalInfo response is not shown', () => {
   const responses = [...flow.responses, { id: 'o2', name: 'additionalInfo', status: '200', rules: [] }];
   assert.ok(!flowOverview({ ...flow, responses }, { texts, isExternal: external }).some(b => b.key === 'resp:o2'));
-});
-
-test('a filter in a path counts as an array position', () => {
-  assert.deepEqual(toks("$.a.b[*]['x-y'][0]"), ['a', 'b', '*', 'x-y', 0]);
-  assert.deepEqual(toks("$.parties[role='A ]' && bank.code == 'it''s' and n=2].swift"), ['parties', '*', 'swift']);
-  assert.deepEqual(pathParts("$.p[role='A' && bank.code='it''s' && n=2 && ok=true].x")[1].where,
-    [[['role'], 'A'], [['bank', 'code'], "it's"], [['n'], 2], [['ok'], true]]);
-  assert.deepEqual(names(pathsShape(["$.parties[role='A'].swift", '$.parties[*].name']).options[0].fields[0].children[0].children), ['swift', 'name']);
-});
-
-test('a filter value may use double quotes', () => {
-  assert.deepEqual(pathParts('$.files[filename="sample.pdf"].text'), [{ k: 'files' }, { k: '*', where: [[['filename'], 'sample.pdf']] }, { k: 'text' }]);
-});
-
-test('a filter picks or adds a sample item with its values', () => {
-  const list = [{ role: 'B' }];
-  assert.equal(sampleItem(list, [[['role'], 'A'], [['bank', 'code'], 'X']]), 1);
-  assert.equal(sampleItem(list, [[['role'], 'B'], [['n'], 2]]), 0);
-  assert.equal(sampleItem(list, [[['role'], 'A']]), 1);
-  assert.deepEqual(list, [{ role: 'B', n: 2 }, { role: 'A', bank: { code: 'X' } }]);
 });

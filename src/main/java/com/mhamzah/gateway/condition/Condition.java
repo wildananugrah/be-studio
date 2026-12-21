@@ -50,25 +50,27 @@ public final class Condition {
 
     private final String text;
     private final SpelExpression expression;
+    private final List<ConditionPath> paths;
     private final List<JsonPath> references;
     private final boolean readsArrays;
 
-    private Condition(String text, SpelExpression expression, List<JsonPath> references) {
+    private Condition(String text, SpelExpression expression, List<ConditionPath> paths) {
         this.text = text;
         this.expression = expression;
-        this.references = List.copyOf(references);
-        this.readsArrays = references.stream().anyMatch(Condition::isArray);
+        this.paths = List.copyOf(paths);
+        this.references = paths.stream().map(ConditionPath::path).toList();
+        this.readsArrays = paths.stream().anyMatch(ConditionPath::isArray);
     }
 
     public static Condition compile(String text) {
         if (text == null || text.isBlank()) {
             throw new IllegalArgumentException("Condition is empty");
         }
-        List<JsonPath> refs = new ArrayList<>();
+        List<ConditionPath> refs = new ArrayList<>();
         Matcher m = PLACEHOLDER.matcher(text);
         StringBuilder spel = new StringBuilder();
         while (m.find()) {
-            refs.add(JsonPath.compile("$." + m.group(1).trim()));
+            refs.add(ConditionPath.compile("$." + m.group(1).trim()));
             m.appendReplacement(spel, "#p" + (refs.size() - 1));
         }
         m.appendTail(spel);
@@ -102,7 +104,7 @@ public final class Condition {
     }
 
     /** Array paths may only be one side of a comparison, under nothing but and / or / not. */
-    private static void checkArrayUse(SpelNode node, List<JsonPath> refs, String text) {
+    private static void checkArrayUse(SpelNode node, List<ConditionPath> refs, String text) {
         if (!containsArray(node, refs)) {
             return;
         }
@@ -124,11 +126,7 @@ public final class Condition {
                 + "value, e.g. ${request.body.items[*].type} == 'A', in expression '" + text + "'");
     }
 
-    private static boolean isArray(JsonPath path) {
-        return path.wildcardCount() > 0;
-    }
-
-    private static boolean containsArray(SpelNode node, List<JsonPath> refs) {
+    private static boolean containsArray(SpelNode node, List<ConditionPath> refs) {
         if (arrayVariable(node, refs) >= 0) {
             return true;
         }
@@ -141,24 +139,24 @@ public final class Condition {
     }
 
     /** The index of the array path that {@code node} stands for, or -1. */
-    private static int arrayVariable(SpelNode node, List<JsonPath> refs) {
+    private static int arrayVariable(SpelNode node, List<ConditionPath> refs) {
         Matcher v = VARIABLE.matcher(node.toStringAST());
         if (!v.matches()) {
             return -1;
         }
         int i = Integer.parseInt(v.group(1));
-        return isArray(refs.get(i)) ? i : -1;
+        return refs.get(i).isArray() ? i : -1;
     }
 
-    /** Context paths referenced by placeholders, in order of appearance. */
+    /** Context paths referenced by placeholders, in order of appearance; filters appear as {@code [*]}. */
     public List<JsonPath> references() {
         return references;
     }
 
     public boolean evaluate(ExecutionContext ctx) {
         SimpleEvaluationContext ec = SimpleEvaluationContext.forReadOnlyDataBinding().build();
-        for (int i = 0; i < references.size(); i++) {
-            if (!isArray(references.get(i))) {
+        for (int i = 0; i < paths.size(); i++) {
+            if (!paths.get(i).isArray()) {
                 ec.setVariable("p" + i, toJava(ctx.read(references.get(i))));
             }
         }
@@ -178,7 +176,7 @@ public final class Condition {
 
     /** Evaluates and / or / not here, so that each comparison with an array path is tried per item. */
     private boolean evaluate(SpelNode node, ExpressionState state, ExecutionContext ctx) {
-        if (containsArray(node, references)) {
+        if (containsArray(node, paths)) {
             return switch (node.getClass().getSimpleName()) {
                 case "OpAnd" -> evaluate(node.getChild(0), state, ctx) && evaluate(node.getChild(1), state, ctx);
                 case "OpOr" -> evaluate(node.getChild(0), state, ctx) || evaluate(node.getChild(1), state, ctx);
@@ -190,9 +188,9 @@ public final class Condition {
     }
 
     private boolean compareItems(SpelNode node, ExpressionState state, ExecutionContext ctx) {
-        int left = arrayVariable(node.getChild(0), references);
-        int variable = left >= 0 ? left : arrayVariable(node.getChild(1), references);
-        List<JsonNode> items = ctx.readAll(references.get(variable)).stream().map(JsonPath.Match::value).toList();
+        int left = arrayVariable(node.getChild(0), paths);
+        int variable = left >= 0 ? left : arrayVariable(node.getChild(1), paths);
+        List<JsonNode> items = paths.get(variable).readAll(ctx);
         if (items.isEmpty()) {
             items = Collections.singletonList(null);
         }
